@@ -36,12 +36,19 @@ input{font:inherit;width:100%;padding:12px;border-radius:12px;border:1px solid v
 <section id="home" class="rt" style="overflow:auto">
  <button class="ok" id="bNew">● Yeni Rota Kaydet</button>
  <div id="list" class="rt"></div>
+ <div class="card rt">
+  <div class="mu">Yedek: rotalarınızı dosya olarak kaydedin, telefon değişse veya veriler silinse geri yükleyin.</div>
+  <div class="row"><button class="gr" id="bExp">⬇ Rotaları Yedekle</button><button class="gr" id="bImp">⬆ Yedekten Yükle</button></div>
+  <input type="file" id="fImp" accept=".json,application/json" class="hide">
+  <div class="mu" id="bkMsg"></div>
+ </div>
 </section>
 
 <canvas id="cv" class="hide"></canvas>
 
 <section id="rec" class="hide rt">
  <div class="card"><div class="big" id="rInfo">0 m</div><div class="mu" id="rStops">0 yolcu noktası</div></div>
+ <div class="mu">Kayıt her 15 saniyede otomatik yedeklenir.</div>
  <input id="sName" placeholder="Yolcu adı (isteğe bağlı)">
  <button class="wa" id="bStop">📍 Buraya Yolcu Noktası Ekle</button>
  <button class="er" id="bFin">■ Hedefe Vardım, Bitir</button>
@@ -76,6 +83,12 @@ const R=6371000,rad=Math.PI/180;
 function hav(a,b){const dl=(b.lat-a.lat)*rad,dn=(b.lon-a.lon)*rad,x=Math.sin(dl/2)**2+Math.cos(a.lat*rad)*Math.cos(b.lat*rad)*Math.sin(dn/2)**2;return 2*R*Math.asin(Math.sqrt(x))}
 function fmt(m){return m>=1000?(m/1000).toFixed(2)+" km":Math.round(m)+" m"}
 
+let lastDraft=0;
+function saveDraft(){try{if(rec&&rec.pts.length>1)localStorage.setItem("servis_draft",JSON.stringify(rec))}catch(e){}}
+function getDraft(){try{const d=JSON.parse(localStorage.getItem("servis_draft")||"null");return d&&d.pts&&d.pts.length>1?d:null}catch(e){return null}}
+function clearDraft(){try{localStorage.removeItem("servis_draft")}catch(e){}}
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden"&&mode==="rec")saveDraft()});
+addEventListener("pagehide",()=>{if(mode==="rec")saveDraft()});
 let cur=null,mode="home",rec=null,drv=null,wl=null,ac=null,wid=null,pend=null;
 const ALERT_R=80,END_R=60;
 
@@ -97,7 +110,7 @@ function onPos(p){
  $("#st").textContent="GPS ±"+Math.round(cur.acc)+" m";
  if(mode==="rec"&&cur.acc<=40){
   const l=rec.pts[rec.pts.length-1];
-  if(!l||hav(l,cur)>=8){if(l)rec.dist+=hav(l,cur);rec.pts.push({lat:cur.lat,lon:cur.lon})}
+  if(!l||hav(l,cur)>=8){if(l)rec.dist+=hav(l,cur);rec.pts.push({lat:cur.lat,lon:cur.lon});if(Date.now()-lastDraft>15000){lastDraft=Date.now();saveDraft()}}
   $("#rInfo").textContent=fmt(rec.dist);
  }
  if(mode==="drive")driveTick();
@@ -162,32 +175,50 @@ function draw(){
 addEventListener("resize",draw);
 
 /* ---- Kayıt ---- */
-$("#bNew").onclick=()=>{unlockAudio();startGPS();keepOn();rec={pts:[],stops:[],dist:0};cur&&rec.pts.push({lat:cur.lat,lon:cur.lon});$("#rStops").textContent="0 yolcu noktası";$("#rInfo").textContent="0 m";show("rec")};
+let nc=false;
+$("#bNew").onclick=()=>{
+ if(getDraft()&&!nc){nc=true;$("#bNew").textContent="Yarım kayıt silinecek! Tekrar dokunun";$("#bNew").className="er";return}
+ nc=false;$("#bNew").textContent="● Yeni Rota Kaydet";$("#bNew").className="ok";clearDraft();unlockAudio();startGPS();keepOn();rec={pts:[],stops:[],dist:0};cur&&rec.pts.push({lat:cur.lat,lon:cur.lon});$("#rStops").textContent="0 yolcu noktası";$("#rInfo").textContent="0 m";show("rec")};
 $("#bStop").onclick=()=>{
  if(!cur)return;
  const n=$("#sName").value.trim()||("Yolcu "+(rec.stops.length+1));
  rec.stops.push({name:n,lat:cur.lat,lon:cur.lon,idx:rec.pts.length});
  $("#sName").value="";$("#rStops").textContent=rec.stops.length+" yolcu noktası";
- try{navigator.vibrate&&navigator.vibrate(120)}catch(e){}draw();
+ saveDraft();try{navigator.vibrate&&navigator.vibrate(120)}catch(e){}draw();
 };
-$("#bCancel").onclick=()=>{rec=null;rel();show("home")};
+let cc=false;
+$("#bCancel").onclick=()=>{
+ if(rec.pts.length>5&&!cc){cc=true;$("#bCancel").textContent="Kayıt silinecek! Emin misiniz?";$("#bCancel").className="er";return}
+ cc=false;$("#bCancel").textContent="İptal";$("#bCancel").className="gr";clearDraft();rec=null;rel();show("home")};
 $("#bFin").onclick=()=>{
  if(cur&&hav(rec.pts[rec.pts.length-1]||cur,cur)>1)rec.pts.push({lat:cur.lat,lon:cur.lon});
  if(rec.pts.length<2){$("#rInfo").textContent="Henüz yeterli güzergah yok";return}
  $("#sInfo").textContent=fmt(rec.dist)+" • "+rec.stops.length+" yolcu noktası • "+rec.pts.length+" nokta";
- $("#rName").value="";show("save");
+ saveDraft();$("#rName").value="";show("save");
 };
 $("#bDisc").onclick=()=>{rec=null;rel();show("home")};
 $("#bSave").onclick=async()=>{
  const o={id:Date.now(),name:$("#rName").value.trim()||"Rota "+new Date().toLocaleDateString("tr-TR"),pts:rec.pts,stops:rec.stops,dist:rec.dist};
- await put(o);rec=null;rel();show("home");
+ await put(o);clearDraft();rec=null;rel();show("home");
 };
 function rel(){try{wl&&wl.release()}catch(e){}wl=null}
 
 /* ---- Liste ---- */
 async function renderList(){
  const L=$("#list");const rs=await getAll();L.innerHTML="";
- if(!rs.length){L.innerHTML='<div class="card mu">Henüz kayıtlı rota yok. Yeni rota kaydetmek için yukarıdaki butona basın, sonra güzergahınızı sürün ve yolcu aldığınız yerlerde “Yolcu Noktası Ekle” butonuna basın.</div>';return}
+ nc=false;$("#bNew").textContent="● Yeni Rota Kaydet";$("#bNew").className="ok";
+ const dr=getDraft();
+ if(dr){
+  const d=document.createElement("div");d.className="card rt";
+  d.innerHTML='<div class="big">⚠ Yarım kalan kayıt</div><div class="mu"></div><div class="row"><button class="ok">Devam et</button><button class="wa">Kaydet</button></div><button class="gr">Sil</button>';
+  d.children[1].textContent=fmt(dr.dist||0)+" • "+dr.stops.length+" yolcu noktası";
+  const b=d.querySelectorAll("button");
+  b[0].onclick=()=>{unlockAudio();startGPS();keepOn();rec=dr;rec.dist=rec.dist||0;$("#rInfo").textContent=fmt(rec.dist);$("#rStops").textContent=rec.stops.length+" yolcu noktası";show("rec")};
+  b[1].onclick=()=>{rec=dr;rec.dist=rec.dist||0;$("#sInfo").textContent=fmt(rec.dist)+" • "+rec.stops.length+" yolcu noktası";$("#rName").value="";show("save")};
+  let c=false;b[2].onclick=()=>{if(!c){c=true;b[2].textContent="Emin misiniz? Tekrar dokunun";b[2].className="er";return}clearDraft();renderList()};
+  L.appendChild(d);
+ }
+ if(!rs.length){L.insertAdjacentHTML('beforeend','<div class="card mu">Henüz kayıtlı rota yok. Yeni rota kaydetmek için yukarıdaki butona basın, sonra güzergahınızı sürün ve yolcu aldığınız yerlerde “Yolcu Noktası Ekle” butonuna basın.</div>');return}
  rs.forEach(r=>{
   const d=document.createElement("div");d.className="card rt";
   d.innerHTML='<div class="big"></div><div class="mu"></div><div class="row"><button class="ok">▶ Gidiş (yolcu al)</button><button class="wa">↩ Dönüş (bırak)</button></div><button class="gr">Sil</button>';
@@ -212,7 +243,30 @@ function stopDrive(){drv=null;rel();show("home")}
 $("#bEnd").onclick=()=>stopDrive();
 $("#bSkip").onclick=()=>{if(drv&&drv.next<drv.stops.length){drv.next++;refreshDrive();draw()}};
 
-idb().then(()=>{startGPS();show("home")});
+/* ---- Yedekle / Yükle ---- */
+$("#bExp").onclick=async()=>{
+ const rs=await getAll();
+ if(!rs.length){$("#bkMsg").textContent="Yedeklenecek rota yok.";return}
+ const blob=new Blob([JSON.stringify({app:"okul-servisi",v:1,routes:rs})],{type:"application/json"});
+ const a=document.createElement("a");a.href=URL.createObjectURL(blob);
+ a.download="servis-rotalar-"+new Date().toISOString().slice(0,10)+".json";
+ document.body.appendChild(a);a.click();a.remove();
+ setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+ $("#bkMsg").textContent=rs.length+" rota yedeklendi. Dosya İndirilenler klasöründe.";
+};
+$("#bImp").onclick=()=>$("#fImp").click();
+$("#fImp").onchange=async e=>{
+ const f=e.target.files[0];if(!f)return;
+ try{
+  const j=JSON.parse(await f.text());const rs=Array.isArray(j)?j:j.routes;let n=0;
+  for(const r of rs||[]){if(r&&r.id&&Array.isArray(r.pts)&&r.pts.length>1&&Array.isArray(r.stops)){await put({id:r.id,name:String(r.name||"Rota"),pts:r.pts,stops:r.stops,dist:+r.dist||0});n++}}
+  $("#bkMsg").textContent=n?n+" rota yüklendi.":"Dosyada geçerli rota bulunamadı.";renderList();
+ }catch(err){$("#bkMsg").textContent="Dosya okunamadı."}
+ e.target.value="";
+};
+idb().then(()=>{
+ try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist().then(p=>{if(p)$("#bkMsg").textContent="🔒 Kalıcı depolama açık: tarayıcı rotaları kendiliğinden silmez."})}catch(e){}
+ startGPS();show("home")});
 </script>
 </body>
 </html>
