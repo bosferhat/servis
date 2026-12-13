@@ -72,12 +72,13 @@ input{font:inherit;width:100%;padding:12px;border-radius:12px;border:1px solid v
  <div class="row"><button class="ok" id="bAl">🔔 Uyarı: AÇIK</button><button class="wa" id="bOkNow">✔ Sıradakini Onayla</button></div>
  <input id="nName" placeholder="Yeni yolcu adı (isteğe bağlı)">
  <button class="wa" id="bNewStop">➕ Buraya Yeni Durak Ekle (rotaya kaydedilir)</button>
- <button class="gr" id="bEdit">🗑 Durakları Düzenle / Sil</button>
+ <button class="gr" id="bEdit">✎ Ad / Durakları Düzenle</button>
  <div class="row"><button class="gr" id="bSkip">Noktayı Atla (kırmızı kalır)</button><button class="er" id="bEnd">Bitir</button></div>
 </section>
 </main>
 
-<div id="ed" class="hide"><div class="card"><div class="big" id="edT"></div><div class="mu">Silinen durak rotadan kalıcı olarak çıkar (gidiş ve dönüşte).</div><div id="edL" class="rt" style="overflow:auto;max-height:50vh"></div><button class="gr" id="edC">Kapat</button></div></div>
+<div id="ed" class="hide"><div class="card"><div class="big" id="edT"></div><div class="row"><input id="edN" placeholder="Rota adı"><button class="ok" id="edNs" style="flex:0 0 auto;width:auto;padding:12px 16px">Kaydet</button></div>
+<div class="mu">Silinen durak rotadan kalıcı olarak çıkar (gidiş ve dönüşte).</div><div id="edL" class="rt" style="overflow:auto;max-height:50vh"></div><button class="gr" id="edC">Kapat</button></div></div>
 
 <div id="ov" class="hide"><div class="card"><h2 id="oT"></h2><div id="oX" class="big"></div><button class="ok" id="oB">Tamam</button><button class="gr hide" id="oC">Kapat (onaylamadan)</button></div></div>
 
@@ -292,7 +293,7 @@ async function renderList(){
  if(!rs.length){L.insertAdjacentHTML('beforeend','<div class="card mu">Henüz kayıtlı rota yok. Yeni rota kaydetmek için yukarıdaki butona basın, sonra güzergahınızı sürün ve yolcu aldığınız yerlerde “Yolcu Noktası Ekle” butonuna basın.</div>');return}
  rs.forEach(r=>{
   const d=document.createElement("div");d.className="card rt";
-  d.innerHTML='<div class="big"></div><div class="mu"></div><div class="row"><button class="ok">▶ Gidiş (yolcu al)</button><button class="wa">↩ Dönüş (bırak)</button></div><button class="gr">✎ Durakları Düzenle</button><button class="gr">Sil</button>';
+  d.innerHTML='<div class="big"></div><div class="mu"></div><div class="row"><button class="ok">▶ Gidiş (yolcu al)</button><button class="wa">↩ Dönüş (bırak)</button></div><button class="gr">✎ Ad / Durakları Düzenle</button><button class="gr">Sil</button>';
   d.children[0].textContent=r.name;d.children[1].textContent=fmt(r.dist)+" • "+r.stops.length+" yolcu noktası";
   const bs=d.querySelectorAll("button");
   bs[0].onclick=()=>startDrive(r,false);bs[1].onclick=()=>startDrive(r,true);
@@ -343,9 +344,16 @@ $("#bNewStop").onclick=async()=>{
 };
 /* ---- Durak düzenle / sil ---- */
 let edR=null;
-function openEdit(r){edR=r;renderEd();$("#ed").classList.remove("hide")}
+function openEdit(r){edR=r;$("#edN").value=r.name;renderEd();$("#ed").classList.remove("hide")}
 function closeEd(){$("#ed").classList.add("hide");edR=null;if(mode==="home")renderList()}
 $("#edC").onclick=closeEd;
+$("#edNs").onclick=async()=>{
+ if(!edR)return;const v=$("#edN").value.trim(),b=$("#edNs");
+ if(!v){b.textContent="Ad boş olamaz";b.className="er";setTimeout(()=>{b.textContent="Kaydet";b.className="ok"},1500);return}
+ edR.name=v;await put(edR);$("#edT").textContent=edR.name+" • "+edR.stops.length+" durak";
+ if(drv&&drv.route===edR)$("#dDir").textContent=edR.name+" • "+(drv.rev?"DÖNÜŞ (yolcuları bırakma)":"GİDİŞ (yolcu alma)");
+ b.textContent="✔ Kaydedildi";b.className="ok";setTimeout(()=>{b.textContent="Kaydet"},1500);
+};
 $("#bEdit").onclick=()=>{if(drv)openEdit(drv.route)};
 function renderEd(){
  const r=edR,L=$("#edL");L.innerHTML="";$("#edT").textContent=r.name+" • "+r.stops.length+" durak";
