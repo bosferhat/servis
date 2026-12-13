@@ -28,6 +28,8 @@ input{font:inherit;width:100%;padding:12px;border-radius:12px;border:1px solid v
 #ov{position:fixed;inset:0;background:rgba(0,0,0,.8);display:flex;align-items:center;justify-content:center;padding:20px;z-index:9}
 #ov .card{text-align:center;max-width:420px;width:100%;padding:24px;display:flex;flex-direction:column;gap:14px}
 #ov h2{margin:0;font-size:28px}
+#ed{position:fixed;inset:0;background:rgba(0,0,0,.8);display:flex;align-items:center;justify-content:center;padding:20px;z-index:8}
+#ed .card{width:100%;max-width:420px;display:flex;flex-direction:column;gap:10px}
 </style>
 </head>
 <body>
@@ -35,6 +37,7 @@ input{font:inherit;width:100%;padding:12px;border-radius:12px;border:1px solid v
 <main>
 <section id="home" class="rt" style="overflow:auto">
  <button class="ok" id="bNew">● Yeni Rota Kaydet</button>
+ <div class="card rt"><div class="mu">Uyarı mesafesi: durağa kaç metre kala uyarsın (küçük değer = daha hassas, GPS zayıfsa kaçırabilir)</div><div class="row" id="rg"></div></div>
  <div id="list" class="rt"></div>
  <div class="card rt">
   <div class="mu">Yedek: rotalarınızı dosya olarak kaydedin, telefon değişse veya veriler silinse geri yükleyin.</div>
@@ -49,8 +52,10 @@ input{font:inherit;width:100%;padding:12px;border-radius:12px;border:1px solid v
 <section id="rec" class="hide rt">
  <div class="card"><div class="big" id="rInfo">0 m</div><div class="mu" id="rStops">0 yolcu noktası</div></div>
  <div class="mu">Kayıt her 15 saniyede otomatik yedeklenir.</div>
+ <div class="mu" id="rLast"></div>
  <input id="sName" placeholder="Yolcu adı (isteğe bağlı)">
  <button class="wa" id="bStop">📍 Buraya Yolcu Noktası Ekle</button>
+ <button class="gr" id="bUndo">↩ Son noktayı geri al</button>
  <button class="er" id="bFin">■ Hedefe Vardım, Bitir</button>
  <button class="gr" id="bCancel">İptal</button>
 </section>
@@ -63,12 +68,18 @@ input{font:inherit;width:100%;padding:12px;border-radius:12px;border:1px solid v
 </section>
 
 <section id="drive" class="hide rt">
- <div class="card"><div class="mu" id="dDir"></div><div class="big" id="dNext">-</div><div class="mu" id="dDist"></div></div>
- <div class="row"><button class="gr" id="bSkip">Noktayı Atla</button><button class="er" id="bEnd">Bitir</button></div>
+ <div class="card"><div class="mu" id="dDir"></div><div class="big" id="dNext">-</div><div class="mu" id="dDist"></div><div class="mu" id="dStat"></div><div class="mu" id="dMiss" style="color:var(--er)"></div></div>
+ <div class="row"><button class="ok" id="bAl">🔔 Uyarı: AÇIK</button><button class="wa" id="bOkNow">✔ Sıradakini Onayla</button></div>
+ <input id="nName" placeholder="Yeni yolcu adı (isteğe bağlı)">
+ <button class="wa" id="bNewStop">➕ Buraya Yeni Durak Ekle (rotaya kaydedilir)</button>
+ <button class="gr" id="bEdit">🗑 Durakları Düzenle / Sil</button>
+ <div class="row"><button class="gr" id="bSkip">Noktayı Atla (kırmızı kalır)</button><button class="er" id="bEnd">Bitir</button></div>
 </section>
 </main>
 
-<div id="ov" class="hide"><div class="card"><h2 id="oT"></h2><div id="oX" class="big"></div><button class="ok" id="oB">Tamam</button></div></div>
+<div id="ed" class="hide"><div class="card"><div class="big" id="edT"></div><div class="mu">Silinen durak rotadan kalıcı olarak çıkar (gidiş ve dönüşte).</div><div id="edL" class="rt" style="overflow:auto;max-height:50vh"></div><button class="gr" id="edC">Kapat</button></div></div>
+
+<div id="ov" class="hide"><div class="card"><h2 id="oT"></h2><div id="oX" class="big"></div><button class="ok" id="oB">Tamam</button><button class="gr hide" id="oC">Kapat (onaylamadan)</button></div></div>
 
 <script>
 const $=s=>document.querySelector(s);
@@ -76,7 +87,7 @@ let db=null,mem=[];
 function idb(){return new Promise(r=>{try{const q=indexedDB.open("servis",1);q.onupgradeneeded=()=>q.result.createObjectStore("r",{keyPath:"id"});q.onsuccess=()=>{db=q.result;r()};q.onerror=()=>r()}catch(e){r()}})}
 function tx(m){return db.transaction("r",m).objectStore("r")}
 function getAll(){return new Promise(r=>{if(!db)return r(mem.slice());const q=tx("readonly").getAll();q.onsuccess=()=>r(q.result.sort((a,b)=>b.id-a.id));q.onerror=()=>r([])})}
-function put(o){return new Promise(r=>{if(!db){mem.push(o);return r()}const q=tx("readwrite").put(o);q.onsuccess=q.onerror=()=>r()})}
+function put(o){return new Promise(r=>{if(!db){mem=mem.filter(x=>x.id!==o.id);mem.push(o);return r()}const q=tx("readwrite").put(o);q.onsuccess=q.onerror=()=>r()})}
 function del(id){return new Promise(r=>{if(!db){mem=mem.filter(x=>x.id!==id);return r()}const q=tx("readwrite").delete(id);q.onsuccess=q.onerror=()=>r()})}
 
 const R=6371000,rad=Math.PI/180;
@@ -90,7 +101,12 @@ function clearDraft(){try{localStorage.removeItem("servis_draft")}catch(e){}}
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden"&&mode==="rec")saveDraft()});
 addEventListener("pagehide",()=>{if(mode==="rec")saveDraft()});
 let cur=null,mode="home",rec=null,drv=null,wl=null,ac=null,wid=null,pend=null;
-const ALERT_R=80,END_R=60;
+const END_R=60;
+let ALERT_R=10;try{const v=+localStorage.getItem("servis_r");if([5,10,15,20,30].includes(v))ALERT_R=v}catch(e){}
+let popStop=-1,lastSpeak=0,lastMsg="",stopT=0,alertsOn=true;
+try{alertsOn=localStorage.getItem("servis_al")!=="0"}catch(e){}
+function setAl(v){alertsOn=v;try{localStorage.setItem("servis_al",v?"1":"0")}catch(e){}const b=$("#bAl");b.textContent=v?"🔔 Uyarı: AÇIK":"🔕 Uyarı: KAPALI";b.className=v?"ok":"er";if(!v&&popStop>=0)closePop()}
+function buildRg(){const g=$("#rg");g.innerHTML="";[5,10,15,20,30].forEach(v=>{const b=document.createElement("button");b.textContent=v+" m";b.style.padding="10px";b.className=v===ALERT_R?"ok":"gr";b.onclick=()=>{ALERT_R=v;try{localStorage.setItem("servis_r",v)}catch(e){}buildRg()};g.appendChild(b)})}
 
 function show(m){mode=m;for(const k of["home","rec","save","drive"])$("#"+k).classList.toggle("hide",k!==m);$("#cv").classList.toggle("hide",m==="home"||m==="save");if(m==="home")renderList();setTimeout(draw,50)}
 
@@ -106,7 +122,11 @@ function beep(){try{if(!ac)return;[0,.35,.7].forEach(t=>{const o=ac.createOscill
 function say(t){try{const u=new SpeechSynthesisUtterance(t);u.lang="tr-TR";speechSynthesis.cancel();speechSynthesis.speak(u)}catch(e){}}
 
 function onPos(p){
+ const prev=cur;
  cur={lat:p.coords.latitude,lon:p.coords.longitude,acc:p.coords.accuracy};
+ const sp=p.coords.speed,slow=(typeof sp==="number"&&!isNaN(sp))?sp<1:(prev?hav(prev,cur)<2:false);
+ if(slow){if(!stopT)stopT=Date.now()}else stopT=0;
+ cur.stopped=!!stopT&&Date.now()-stopT>=2500;
  $("#st").textContent="GPS ±"+Math.round(cur.acc)+" m";
  if(mode==="rec"&&cur.acc<=40){
   const l=rec.pts[rec.pts.length-1];
@@ -117,34 +137,62 @@ function onPos(p){
  draw();
 }
 
+function effR(){return ALERT_R}
+function target(){
+ const d=drv;
+ for(let i=0;i<d.stops.length;i++){const x=d.stops[i];if(x.in&&!x.ok&&!x.skip)return i}
+ for(let i=d.cursor+1;i<d.stops.length;i++)if(!d.stops[i].ok)return i;
+ return -1;
+}
 function driveTick(){
- const d=drv;if(pend)return;
- const end=d.pts[d.pts.length-1];
+ const d=drv,R=effR(),end=d.pts[d.pts.length-1];
  if(!d.left&&hav(cur,d.pts[0])>200)d.left=true;
- if(d.next<d.stops.length){
-  const s=d.stops[d.next],m=hav(cur,s);
-  $("#dNext").textContent=(d.rev?"Bırak: ":"Al: ")+s.name;
-  $("#dDist").textContent=fmt(m)+" kaldı • "+(d.next+1)+"/"+d.stops.length;
-  if(m<=ALERT_R)popup(d.rev?"YOLCUYU BIRAK":"YOLCU AL",s.name,()=>{d.next++;refreshDrive()});
+ d.stops.forEach((x,i)=>{
+  x.m=hav(cur,x);
+  if(!x.in&&(x.m<=R||(cur.stopped&&x.m<=Math.max(R,15)))){x.in=true;x.shown=false;x.skip=false}
+  else if(x.in&&x.m>Math.max(R,15)+30){
+   x.in=false;x.skip=false;
+   if(popStop===i)closePop();
+   if(!x.ok)d.cursor=Math.max(d.cursor,i);
+  }
+ });
+ if(alertsOn&&popStop<0&&!pend){
+  let i=-1,bm=1e9;d.stops.forEach((x,k)=>{if(x.in&&!x.ok&&!x.shown&&x.m<bm){bm=x.m;i=k}});
+  if(i>=0){
+   const x=d.stops[i];x.shown=true;popStop=i;lastSpeak=Date.now();
+   popup(d.rev?"YOLCUYU BIRAK":"YOLCU AL",x.name,()=>{x.ok=true;d.cursor=Math.max(d.cursor,i);refreshDrive();draw()},i,true);
+  }
+ }else if(popStop>=0&&Date.now()-lastSpeak>15000){
+  lastSpeak=Date.now();beep();try{navigator.vibrate&&navigator.vibrate([300,150,300])}catch(e){}say(lastMsg);
  }
- if(d.left&&hav(cur,end)<=END_R&&d.next>=d.stops.length)finishTrip();
- else if(d.left&&hav(cur,end)<=END_R&&!pend){/* hedefte ama atlanmış nokta var */}
+ if(d.left&&!d.fin&&popStop<0&&!pend&&hav(cur,end)<=END_R){d.fin=true;finishTrip()}
+ refreshDrive();
 }
 function refreshDrive(){
- const d=drv;
- if(d.next>=d.stops.length){$("#dNext").textContent=d.rev?"Tüm yolcular bırakıldı":"Tüm yolcular alındı";$("#dDist").textContent="Hedefe ilerleyin: "+fmt(hav(cur||d.pts[0],d.pts[d.pts.length-1]))}
- else{const s=d.stops[d.next];$("#dNext").textContent=(d.rev?"Bırak: ":"Al: ")+s.name;$("#dDist").textContent=cur?fmt(hav(cur,s))+" kaldı":""}
+ const d=drv;if(!d)return;
+ const t=target(),okN=d.stops.filter(x=>x.ok).length,bad=d.stops.length-okN;
+ $("#dStat").textContent="✔ "+okN+" onaylandı • ✖ "+bad+" onaylanmadı • toplam "+d.stops.length;
+ const miss=d.stops.filter((x,i)=>!x.ok&&i<=d.cursor&&!x.in).map(x=>x.name);
+ $("#dMiss").textContent=miss.length?"Onaylanmadı: "+miss.slice(0,3).join(", ")+(miss.length>3?" +"+(miss.length-3):""):"";
+ if(t>=0){const x=d.stops[t];$("#dNext").textContent=(d.rev?"Bırak: ":"Al: ")+x.name;$("#dDist").textContent=(cur?fmt(hav(cur,x))+" kaldı • ":"")+(t+1)+". durak"}
+ else{$("#dNext").textContent=bad?"Sıradaki durak kalmadı":(d.rev?"Tüm yolcular bırakıldı":"Tüm yolcular alındı");$("#dDist").textContent="Hedefe ilerleyin"+(cur?": "+fmt(hav(cur,d.pts[d.pts.length-1])):"")}
 }
 function finishTrip(){
- const d=drv;
- if(d.rev){popup("HEDEFE VARDINIZ","Dönüş tamamlandı",()=>{stopDrive()})}
- else{popup("HEDEFE VARDINIZ","Dönüşe başlayalım mı?",()=>{startDrive(d.route,true)})}
+ const d=drv,bad=d.stops.filter(x=>!x.ok).length,n=bad?bad+" durak onaylanmadı. ":"";
+ if(d.rev){popup("HEDEFE VARDINIZ",n+"Dönüş tamamlandı",()=>{stopDrive()})}
+ else{popup("HEDEFE VARDINIZ",n+"Dönüşe başlayalım mı?",()=>{startDrive(d.route,true)})}
 }
-function popup(t,x,cb){
- pend=cb;$("#oT").textContent=t;$("#oX").textContent=x;$("#ov").classList.remove("hide");
- beep();try{navigator.vibrate&&navigator.vibrate([400,200,400,200,400])}catch(e){}say(t+". "+x);
+function popup(t,x,cb,si,confirmMode){
+ pend=cb;popStop=si===undefined?-1:si;lastMsg=t+". "+x;
+ $("#oT").textContent=t;$("#oX").textContent=x;
+ $("#oB").textContent=confirmMode?"✔ ONAYLA":"Tamam";
+ $("#oC").classList.toggle("hide",!confirmMode);
+ $("#ov").classList.remove("hide");
+ beep();try{navigator.vibrate&&navigator.vibrate([400,200,400,200,400])}catch(e){}say(lastMsg);
 }
-$("#oB").onclick=()=>{$("#ov").classList.add("hide");const c=pend;pend=null;speechSynthesis&&speechSynthesis.cancel();c&&c()};
+function closePop(){$("#ov").classList.add("hide");pend=null;popStop=-1;try{speechSynthesis.cancel()}catch(e){}}
+$("#oB").onclick=()=>{const c=pend;closePop();c&&c()};
+$("#oC").onclick=()=>closePop();
 
 /* ---- Çizim ---- */
 function draw(){
@@ -164,10 +212,13 @@ function draw(){
  c.lineWidth=4;c.lineJoin="round";c.strokeStyle=css.getPropertyValue("--ac");c.beginPath();
  pts.forEach((p,i)=>i?c.lineTo(X(p),Y(p)):c.moveTo(X(p),Y(p)));c.stroke();
  const stops=mode==="rec"?rec.stops:(mode==="drive"?drv.stops:[]);
+ const tgt=mode==="drive"?target():-1;
  stops.forEach((s,i)=>{
-  const isN=mode==="drive"&&i===drv.next,done=mode==="drive"&&i<drv.next;
-  c.fillStyle=done?css.getPropertyValue("--ok"):isN?css.getPropertyValue("--wa"):"#8b5cf6";
-  c.beginPath();c.arc(X(s),Y(s),isN?10:7,0,7);c.fill();
+  const isN=mode==="drive"&&i===tgt;
+  c.fillStyle=mode==="drive"?(s.ok?css.getPropertyValue("--ok"):css.getPropertyValue("--er")):"#8b5cf6";
+  c.beginPath();c.arc(X(s),Y(s),isN?11:7,0,7);c.fill();
+  if(isN){c.strokeStyle="#fff";c.lineWidth=3;c.stroke();c.strokeStyle=css.getPropertyValue("--wa");c.lineWidth=3;c.beginPath();c.arc(X(s),Y(s),17,0,7);c.stroke()}
+  c.fillStyle=css.getPropertyValue("--tx");c.font="bold 12px system-ui";c.fillText(String(i+1),X(s)+12,Y(s)-9);
  });
  if(pts.length){const e=pts[pts.length-1];c.fillStyle=css.getPropertyValue("--er");c.fillRect(X(e)-6,Y(e)-6,12,12)}
  if(cur){c.fillStyle="#fff";c.strokeStyle=css.getPropertyValue("--ac");c.lineWidth=4;c.beginPath();c.arc(X(cur),Y(cur),8,0,7);c.fill();c.stroke()}
@@ -179,15 +230,35 @@ let nc=false;
 $("#bNew").onclick=()=>{
  if(getDraft()&&!nc){nc=true;$("#bNew").textContent="Yarım kayıt silinecek! Tekrar dokunun";$("#bNew").className="er";return}
  nc=false;$("#bNew").textContent="● Yeni Rota Kaydet";$("#bNew").className="ok";clearDraft();unlockAudio();startGPS();keepOn();rec={pts:[],stops:[],dist:0};cur&&rec.pts.push({lat:cur.lat,lon:cur.lon});$("#rStops").textContent="0 yolcu noktası";$("#rInfo").textContent="0 m";show("rec")};
+let bsT=null,lastAddT=0;
+function flashStop(txt,cls){const b=$("#bStop");b.textContent=txt;b.className=cls;clearTimeout(bsT);bsT=setTimeout(()=>{b.textContent="📍 Buraya Yolcu Noktası Ekle";b.className="wa"},1800)}
+function tick(){try{if(!ac)return;const o=ac.createOscillator(),g=ac.createGain();o.frequency.value=1040;g.gain.value=.3;o.connect(g);g.connect(ac.destination);o.start();o.stop(ac.currentTime+.14)}catch(e){}}
 $("#bStop").onclick=()=>{
- if(!cur)return;
+ unlockAudio();resetUd();
+ if(!cur){try{navigator.vibrate&&navigator.vibrate([200,100,200])}catch(e){}flashStop("⚠ Konum henüz alınamadı, bekleyin","er");return}
+ const now=Date.now();
+ if(now-lastAddT<2000){flashStop("Zaten eklendi","gr");return}
+ lastAddT=now;
  const n=$("#sName").value.trim()||("Yolcu "+(rec.stops.length+1));
  rec.stops.push({name:n,lat:cur.lat,lon:cur.lon,idx:rec.pts.length});
  $("#sName").value="";$("#rStops").textContent=rec.stops.length+" yolcu noktası";
- saveDraft();try{navigator.vibrate&&navigator.vibrate(120)}catch(e){}draw();
+ $("#rLast").textContent="Son eklenen: "+n+" ("+new Date().toLocaleTimeString("tr-TR",{hour:"2-digit",minute:"2-digit",second:"2-digit"})+")";
+ saveDraft();tick();try{navigator.vibrate&&navigator.vibrate([90,60,90])}catch(e){}
+ flashStop("✔ Eklendi: "+n,"ok");draw();
+};
+let udT=null,udArm=false;
+function resetUd(){udArm=false;clearTimeout(udT);const b=$("#bUndo");b.textContent="↩ Son noktayı geri al";b.className="gr"}
+$("#bUndo").onclick=()=>{
+ if(!rec||!rec.stops.length){flashStop("Geri alınacak nokta yok","gr");return}
+ const b=$("#bUndo"),last=rec.stops[rec.stops.length-1];
+ if(!udArm){udArm=true;b.textContent="Silinecek: "+last.name+" • Emin misiniz? Tekrar dokunun";b.className="er";udT=setTimeout(resetUd,4000);return}
+ resetUd();
+ const x=rec.stops.pop();lastAddT=0;saveDraft();
+ $("#rStops").textContent=rec.stops.length+" yolcu noktası";$("#rLast").textContent="Geri alındı: "+x.name;
+ try{navigator.vibrate&&navigator.vibrate(150)}catch(e){}draw();
 };
 let cc=false;
-$("#bCancel").onclick=()=>{
+$("#bCancel").onclick=()=>{resetUd();
  if(rec.pts.length>5&&!cc){cc=true;$("#bCancel").textContent="Kayıt silinecek! Emin misiniz?";$("#bCancel").className="er";return}
  cc=false;$("#bCancel").textContent="İptal";$("#bCancel").className="gr";clearDraft();rec=null;rel();show("home")};
 $("#bFin").onclick=()=>{
@@ -221,11 +292,12 @@ async function renderList(){
  if(!rs.length){L.insertAdjacentHTML('beforeend','<div class="card mu">Henüz kayıtlı rota yok. Yeni rota kaydetmek için yukarıdaki butona basın, sonra güzergahınızı sürün ve yolcu aldığınız yerlerde “Yolcu Noktası Ekle” butonuna basın.</div>');return}
  rs.forEach(r=>{
   const d=document.createElement("div");d.className="card rt";
-  d.innerHTML='<div class="big"></div><div class="mu"></div><div class="row"><button class="ok">▶ Gidiş (yolcu al)</button><button class="wa">↩ Dönüş (bırak)</button></div><button class="gr">Sil</button>';
+  d.innerHTML='<div class="big"></div><div class="mu"></div><div class="row"><button class="ok">▶ Gidiş (yolcu al)</button><button class="wa">↩ Dönüş (bırak)</button></div><button class="gr">✎ Durakları Düzenle</button><button class="gr">Sil</button>';
   d.children[0].textContent=r.name;d.children[1].textContent=fmt(r.dist)+" • "+r.stops.length+" yolcu noktası";
   const bs=d.querySelectorAll("button");
   bs[0].onclick=()=>startDrive(r,false);bs[1].onclick=()=>startDrive(r,true);
-  let c=false;bs[2].onclick=async()=>{if(!c){c=true;bs[2].textContent="Emin misiniz? Tekrar dokunun";bs[2].className="er";return}await del(r.id);renderList()};
+  bs[2].onclick=()=>openEdit(r);
+  let c=false;bs[3].onclick=async()=>{if(!c){c=true;bs[3].textContent="Emin misiniz? Tekrar dokunun";bs[3].className="er";return}await del(r.id);renderList()};
   L.appendChild(d);
  });
 }
@@ -234,14 +306,78 @@ async function renderList(){
 function startDrive(r,rev){
  unlockAudio();startGPS();keepOn();
  const pts=rev?r.pts.slice().reverse():r.pts.slice();
- const stops=(rev?r.stops.slice().reverse():r.stops.slice());
- drv={route:r,rev,pts,stops,next:0,left:false};
+ const src=rev?r.stops.slice().reverse():r.stops.slice();
+ const stops=src.map(x=>({name:x.name,lat:x.lat,lon:x.lon,ok:false,in:false,shown:false,skip:false}));
+ closePop();
+ drv={route:r,rev,pts,stops,cursor:-1,left:false,fin:false};
  $("#dDir").textContent=r.name+" • "+(rev?"DÖNÜŞ (yolcuları bırakma)":"GİDİŞ (yolcu alma)");
- show("drive");refreshDrive();say(rev?"Dönüş başladı":"Gidiş başladı");
+ show("drive");refreshDrive();if(alertsOn)say(rev?"Dönüş başladı":"Gidiş başladı");
 }
-function stopDrive(){drv=null;rel();show("home")}
+function stopDrive(){closePop();resetNs();drv=null;rel();show("home")}
 $("#bEnd").onclick=()=>stopDrive();
-$("#bSkip").onclick=()=>{if(drv&&drv.next<drv.stops.length){drv.next++;refreshDrive();draw()}};
+function nearIdx(pts,p){let b=0,bm=1e12;const c=Math.cos(p.lat*rad);for(let i=0;i<pts.length;i++){const q=pts[i],dx=(q.lon-p.lon)*c,dy=q.lat-p.lat,m=dx*dx+dy*dy;if(m<bm){bm=m;b=i}}return b}
+let nsT=null,nsArm=false;
+function resetNs(){nsArm=false;clearTimeout(nsT);const b=$("#bNewStop");b.textContent="➕ Buraya Yeni Durak Ekle (rotaya kaydedilir)";b.className="wa"}
+$("#bNewStop").onclick=async()=>{
+ if(!drv)return;const b=$("#bNewStop");
+ if(!cur){b.textContent="⚠ Konum henüz alınamadı";b.className="er";clearTimeout(nsT);nsT=setTimeout(resetNs,1800);return}
+ if(!nsArm){nsArm=true;b.textContent="Emin misiniz? Tekrar dokunun";b.className="er";nsT=setTimeout(resetNs,4000);return}
+ clearTimeout(nsT);nsArm=false;
+ const d=drv,r=d.route,name=$("#nName").value.trim()||("Yolcu "+(r.stops.length+1));
+ const k=nearIdx(r.pts,cur),off=hav(cur,r.pts[k]);
+ const ns={name,lat:cur.lat,lon:cur.lon,idx:k};
+ let j=r.stops.length;
+ for(let i=0;i<r.stops.length;i++){if(nearIdx(r.pts,r.stops[i])>k){j=i;break}}
+ r.stops.splice(j,0,ns);
+ await put(r);
+ const old=d.stops,oc=d.cursor;
+ d.stops=(d.rev?r.stops.slice().reverse():r.stops.slice()).map(x=>{
+  const o=old.find(y=>y.lat===x.lat&&y.lon===x.lon);
+  return o||{name:x.name,lat:x.lat,lon:x.lon,ok:true,in:true,shown:true,skip:false};
+ });
+ const ni=d.stops.findIndex(x=>x.lat===ns.lat&&x.lon===ns.lon);
+ d.cursor=Math.max(ni<=oc?oc+1:oc,ni);
+ $("#nName").value="";tick();try{navigator.vibrate&&navigator.vibrate([90,60,90])}catch(e){}
+ b.textContent="✔ Eklendi: "+name+(off>60?" (rotadan "+Math.round(off)+" m uzak)":"");b.className="ok";nsT=setTimeout(resetNs,2500);
+ refreshDrive();draw();
+};
+/* ---- Durak düzenle / sil ---- */
+let edR=null;
+function openEdit(r){edR=r;renderEd();$("#ed").classList.remove("hide")}
+function closeEd(){$("#ed").classList.add("hide");edR=null;if(mode==="home")renderList()}
+$("#edC").onclick=closeEd;
+$("#bEdit").onclick=()=>{if(drv)openEdit(drv.route)};
+function renderEd(){
+ const r=edR,L=$("#edL");L.innerHTML="";$("#edT").textContent=r.name+" • "+r.stops.length+" durak";
+ if(!r.stops.length){L.innerHTML='<div class="mu">Bu rotada durak yok.</div>';return}
+ const live=drv&&drv.route===r,ord=r.stops.map((x,i)=>i);if(live&&drv.rev)ord.reverse();
+ ord.forEach(i=>{
+  const x=r.stops[i],row=document.createElement("div");row.className="row";row.style.alignItems="center";
+  const st=live?drv.stops.find(y=>y.lat===x.lat&&y.lon===x.lon):null;
+  const lab=document.createElement("div");lab.textContent=(st?(st.ok?"✔ ":"✖ "):"")+x.name;lab.style.flex="2";lab.style.fontWeight="600";
+  const b=document.createElement("button");b.textContent="🗑 Sil";b.className="gr";b.style.padding="10px";
+  let armed=false;
+  b.onclick=async()=>{
+   if(!armed){armed=true;b.textContent="Emin misiniz?";b.className="er";setTimeout(()=>{if(armed&&b.isConnected){armed=false;b.textContent="🗑 Sil";b.className="gr"}},4000);return}
+   await removeStop(r,i);renderEd();
+  };
+  row.append(lab,b);L.appendChild(row);
+ });
+}
+async function removeStop(r,i){
+ const x=r.stops.splice(i,1)[0];await put(r);
+ if(drv&&drv.route===r){
+  const k=drv.stops.findIndex(y=>y.lat===x.lat&&y.lon===x.lon);
+  if(k>=0){
+   drv.stops.splice(k,1);if(k<=drv.cursor)drv.cursor--;
+   if(popStop===k)closePop();else if(popStop>k)popStop--;
+  }
+  refreshDrive();draw();
+ }
+}
+$("#bAl").onclick=()=>setAl(!alertsOn);
+$("#bOkNow").onclick=()=>{if(!drv)return;const t=target();if(t<0)return;drv.stops[t].ok=true;drv.cursor=Math.max(drv.cursor,t);if(popStop===t)closePop();refreshDrive();draw()};
+$("#bSkip").onclick=()=>{if(!drv)return;const t=target();if(t<0)return;const x=drv.stops[t];x.skip=true;drv.cursor=Math.max(drv.cursor,t);refreshDrive();draw()};
 
 /* ---- Yedekle / Yükle ---- */
 $("#bExp").onclick=async()=>{
@@ -266,7 +402,7 @@ $("#fImp").onchange=async e=>{
 };
 idb().then(()=>{
  try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist().then(p=>{if(p)$("#bkMsg").textContent="🔒 Kalıcı depolama açık: tarayıcı rotaları kendiliğinden silmez."})}catch(e){}
- startGPS();show("home")});
+ buildRg();setAl(alertsOn);startGPS();show("home")});
 </script>
 </body>
 </html>
